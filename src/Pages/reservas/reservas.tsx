@@ -102,6 +102,24 @@ function formatCpf(value: string): string {
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
 }
 
+// Valida CPF pelo cálculo dos dígitos verificadores
+function isValidCpf(value: string): boolean {
+  const cpf = value.replace(/\D/g, "");
+  if (cpf.length !== 11) return false;
+  // Rejeita sequências repetidas (000.000.000-00, 111.111.111-11, ...)
+  if (/^(\d)\1{10}$/.test(cpf)) return false;
+
+  const nums = cpf.split("").map(Number);
+  const calcDigito = (len: number) => {
+    let soma = 0;
+    for (let i = 0; i < len; i++) soma += nums[i] * (len + 1 - i);
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+
+  return calcDigito(9) === nums[9] && calcDigito(10) === nums[10];
+}
+
 function formatDateBr(date: string): string {
   if (!date) return "-";
   return date.split("-").reverse().join("/");
@@ -331,6 +349,15 @@ export default function Reservas() {
         type: "error",
         title: "Confirmacao pendente",
         message: "CPF invalido. Digite os 11 numeros para continuar.",
+      });
+      return;
+    }
+    if (!isValidCpf(cpfDigits)) {
+      setCpfError("CPF inválido. Verifique os números digitados.");
+      notify({
+        type: "error",
+        title: "Confirmacao pendente",
+        message: "CPF invalido. Informe um CPF real para continuar.",
       });
       return;
     }
@@ -1373,10 +1400,16 @@ export default function Reservas() {
                 inputMode="numeric"
                 value={cpfInput}
                 onChange={(e) => {
-                  setCpfInput(formatCpf(e.target.value));
-                  setCpfError("");
+                  const formatado = formatCpf(e.target.value);
+                  setCpfInput(formatado);
+                  const digitos = formatado.replace(/\D/g, "");
+                  if (digitos.length === 11 && !isValidCpf(digitos)) {
+                    setCpfError("CPF inválido. Verifique os números digitados.");
+                  } else {
+                    setCpfError("");
+                  }
                 }}
-                onKeyDown={(e) => e.key === "Enter" && handleConfirmarComCpf()}
+                onKeyDown={(e) => e.key === "Enter" && isValidCpf(cpfInput) && handleConfirmarComCpf()}
                 placeholder="000.000.000-00"
                 style={{
                   width: "100%",
@@ -1390,12 +1423,14 @@ export default function Reservas() {
                     ? "2px solid #e74c3c"
                     : "2px solid rgba(77, 179, 216, 0.2)",
                   borderRadius: 12,
-                  color: "#e8f6ff",
+                  color: cpfError ? "#e74c3c" : "#e8f6ff",
                   outline: "none",
                   boxSizing: "border-box",
-                  transition: "border-color 0.3s",
+                  transition: "border-color 0.3s, color 0.3s",
                 }}
+                className={cpfError ? "cpf-input-erro" : undefined}
               />
+              <style>{`.cpf-input-erro::placeholder { color: #e74c3c; opacity: 0.8; }`}</style>
               {cpfError && (
                 <p
                   style={{
@@ -1431,6 +1466,7 @@ export default function Reservas() {
               </button>
               <button
                 onClick={handleConfirmarComCpf}
+                disabled={!isValidCpf(cpfInput)}
                 style={{
                   flex: 1,
                   padding: "12px 0",
@@ -1440,7 +1476,8 @@ export default function Reservas() {
                   border: "none",
                   background: "linear-gradient(135deg, #1a6fa8 0%, #4db3d8 100%)",
                   color: "#fff",
-                  cursor: "pointer",
+                  cursor: isValidCpf(cpfInput) ? "pointer" : "not-allowed",
+                  opacity: isValidCpf(cpfInput) ? 1 : 0.5,
                   letterSpacing: "0.08em",
                   transition: "all 0.3s",
                 }}
