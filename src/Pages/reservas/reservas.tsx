@@ -120,6 +120,35 @@ function isValidCpf(value: string): boolean {
   return calcDigito(9) === nums[9] && calcDigito(10) === nums[10];
 }
 
+interface EsperaItem {
+  nome: string;
+  whatsapp: string; // só dígitos, com DDD
+  data: string; // YYYY-MM-DD
+  criadoEm: string;
+}
+
+function loadListaEspera(): EsperaItem[] {
+  try {
+    const saved = localStorage.getItem("lista_espera_v1");
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatWhatsapp(value: string): string {
+  const d = value.replace(/\D/g, "").slice(0, 11);
+  if (d.length <= 2) return d.length ? `(${d}` : "";
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
+// Celular brasileiro: DDD válido (11-99) + 9 dígitos começando com 9
+function isValidWhatsapp(value: string): boolean {
+  return /^[1-9][1-9]9\d{8}$/.test(value.replace(/\D/g, ""));
+}
+
 function formatDateBr(date: string): string {
   if (!date) return "-";
   return date.split("-").reverse().join("/");
@@ -171,10 +200,58 @@ export default function Reservas() {
   // Impede novas reservas após confirmação
   const reservaConfirmada = !!lastReserva;
 
-  const reservadasUsuario = getMesasReservadas(reservas);
+  // Considera apenas as reservas da data selecionada
+  const reservadasUsuario = getMesasReservadas(reservas.filter((r) => r.data === (dataReserva || todayIsoDate())));
   // Mesas bloqueadas aleatórias por dia (sempre recalcula com base em dataReserva e mesas)
   const mesasBloqueadas = getMesasBloqueadas(dataReserva || todayIsoDate(), mesas.map(m => m.id));
   const reservadas = [...new Set([...mesasBloqueadas, ...reservadasUsuario])];
+
+  // ===== Lista de espera (todas as mesas ocupadas no dia) =====
+  const diaLotado = !!dataReserva && mesas.length > 0 && mesas.every((m) => reservadas.includes(m.id));
+  const [showEsperaModal, setShowEsperaModal] = useState(false);
+  const [esperaNome, setEsperaNome] = useState("");
+  const [esperaWhats, setEsperaWhats] = useState("");
+  const [esperaErro, setEsperaErro] = useState("");
+  const esperaAvisadaRef = useRef<string>("");
+
+  useEffect(() => {
+    if (loading || showDateModal || !diaLotado) return;
+    if (esperaAvisadaRef.current === dataReserva) return;
+    esperaAvisadaRef.current = dataReserva;
+    setEsperaErro("");
+    setShowEsperaModal(true);
+  }, [loading, showDateModal, diaLotado, dataReserva]);
+
+  function handleEntrarListaEspera() {
+    if (!esperaNome.trim()) {
+      setEsperaErro("Por favor, informe seu nome.");
+      return;
+    }
+    const whats = esperaWhats.replace(/\D/g, "");
+    if (!isValidWhatsapp(whats)) {
+      setEsperaErro("WhatsApp inválido. Use DDD + número, ex: (11) 91234-5678.");
+      return;
+    }
+    const lista = loadListaEspera();
+    if (lista.some((i) => i.whatsapp === whats && i.data === dataReserva)) {
+      setEsperaErro("Este WhatsApp já está na lista de espera deste dia.");
+      return;
+    }
+    lista.push({ nome: esperaNome.trim(), whatsapp: whats, data: dataReserva, criadoEm: new Date().toISOString() });
+    try {
+      localStorage.setItem("lista_espera_v1", JSON.stringify(lista));
+    } catch {
+      /* ignore */
+    }
+    setShowEsperaModal(false);
+    setEsperaNome("");
+    setEsperaWhats("");
+    notify({
+      type: "success",
+      title: "Lista de espera",
+      message: `Você entrou na lista de espera de ${formatDateBr(dataReserva)}. Avisaremos no WhatsApp quando houver mesa livre.`,
+    });
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => setLoading(false), 1200);
@@ -1289,6 +1366,155 @@ export default function Reservas() {
           </div>
         </div>
       </main>
+
+      {/* ===== MODAL LISTA DE ESPERA ===== */}
+      {showEsperaModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.6)",
+            backdropFilter: "blur(6px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            animation: "fadeIn 0.25s",
+          }}
+          onClick={() => setShowEsperaModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "rgba(8, 28, 48, 0.97)",
+              border: "1px solid rgba(77, 179, 216, 0.25)",
+              borderRadius: 20,
+              padding: "36px 32px 28px",
+              width: 400,
+              maxWidth: "90vw",
+              display: "flex",
+              flexDirection: "column",
+              gap: 16,
+              boxShadow: "0 24px 64px rgba(0,0,0,0.5)",
+              animation: "fadeIn 0.3s",
+            }}
+          >
+            <h3
+              style={{
+                margin: 0,
+                fontFamily: "Cormorant Garamond, serif",
+                fontSize: "1.5rem",
+                color: "#e8f6ff",
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+              }}
+            >
+              Mesas esgotadas
+            </h3>
+            <p style={{ margin: 0, color: "#7fb8d4", fontSize: "0.88rem", lineHeight: 1.5 }}>
+              Todas as mesas para <strong style={{ color: "#e8f6ff" }}>{formatDateBr(dataReserva)}</strong> estão
+              ocupadas. Entre na lista de espera e avisaremos pelo WhatsApp assim que uma mesa ficar livre.
+            </p>
+
+            {[
+              {
+                label: "Seu nome",
+                value: esperaNome,
+                placeholder: "Seu nome completo",
+                inputMode: "text" as const,
+                onChange: (v: string) => setEsperaNome(v),
+              },
+              {
+                label: "WhatsApp",
+                value: esperaWhats,
+                placeholder: "(00) 00000-0000",
+                inputMode: "tel" as const,
+                onChange: (v: string) => setEsperaWhats(formatWhatsapp(v)),
+              },
+            ].map((campo) => (
+              <div key={campo.label}>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: "0.72rem",
+                    fontWeight: 600,
+                    color: "#7fb8d4",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.1em",
+                    marginBottom: 8,
+                  }}
+                >
+                  {campo.label}
+                </label>
+                <input
+                  type="text"
+                  inputMode={campo.inputMode}
+                  value={campo.value}
+                  placeholder={campo.placeholder}
+                  onChange={(e) => {
+                    campo.onChange(e.target.value);
+                    setEsperaErro("");
+                  }}
+                  onKeyDown={(e) => e.key === "Enter" && handleEntrarListaEspera()}
+                  style={{
+                    width: "100%",
+                    padding: "12px 16px",
+                    fontSize: "1.05rem",
+                    fontFamily: "Manrope, sans-serif",
+                    fontWeight: 600,
+                    background: "rgba(77, 179, 216, 0.08)",
+                    border: "2px solid rgba(77, 179, 216, 0.2)",
+                    borderRadius: 12,
+                    color: "#e8f6ff",
+                    outline: "none",
+                    boxSizing: "border-box",
+                  }}
+                />
+              </div>
+            ))}
+
+            {esperaErro && (
+              <p style={{ margin: 0, color: "#e74c3c", fontSize: "0.8rem", fontWeight: 600 }}>{esperaErro}</p>
+            )}
+
+            <div style={{ display: "flex", gap: 12, marginTop: 4 }}>
+              <button
+                onClick={() => setShowEsperaModal(false)}
+                style={{
+                  flex: 1,
+                  padding: "12px 0",
+                  fontSize: "0.88rem",
+                  fontWeight: 600,
+                  borderRadius: 12,
+                  border: "1px solid rgba(77, 179, 216, 0.3)",
+                  background: "transparent",
+                  color: "#7fb8d4",
+                  cursor: "pointer",
+                }}
+              >
+                Agora não
+              </button>
+              <button
+                onClick={handleEntrarListaEspera}
+                style={{
+                  flex: 1,
+                  padding: "12px 0",
+                  fontSize: "0.88rem",
+                  fontWeight: 700,
+                  borderRadius: 12,
+                  border: "none",
+                  background: "linear-gradient(135deg, #1a6fa8 0%, #4db3d8 100%)",
+                  color: "#fff",
+                  cursor: "pointer",
+                  letterSpacing: "0.04em",
+                }}
+              >
+                Entrar na lista
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== MODAL CPF ===== */}
       {showCpfModal && (
